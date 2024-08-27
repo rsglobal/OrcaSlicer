@@ -3983,6 +3983,15 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
 
 void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
 {
+                    // Skip every second wheel event to avoid too fast changes.
+                static bool skip = false;
+                if (skip) {
+                    skip = false;
+                    return;
+                }
+
+                skip = true;
+
 #ifdef WIN32
     // Try to filter out spurious mouse wheel events comming from 3D mouse.
     if (wxGetApp().plater()->get_mouse3d_controller().process_mouse_wheel())

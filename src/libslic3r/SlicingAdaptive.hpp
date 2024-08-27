@@ -22,6 +22,8 @@ public:
     // The layer height curve shall be centered roughly around the default profile's layer height for quality 0.5.
 	float next_layer_height(const float print_z, float quality, size_t &current_facet);
     float horizontal_facet_distance(float z);
+    auto horizontal_facet_list() -> std::vector<float>;
+
 
 	struct FaceZ {
 		std::pair<float, float> z_span;

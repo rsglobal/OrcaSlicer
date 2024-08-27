@@ -213,4 +213,17 @@ float SlicingAdaptive::horizontal_facet_distance(float z)
 		std::max((float)m_slicing_params.object_print_z_height() - z, 0.f) : (float)m_slicing_params.max_layer_height;
 }
 
+// Returns a list of heights containing horizontal facets, without duplicates.
+auto SlicingAdaptive::horizontal_facet_list() -> std::vector<float>
+{
+	std::vector<float> result;
+	for (size_t i = 0; i < m_faces.size(); ++ i) {
+		std::pair<float, float> zspan = m_faces[i].z_span;
+		if (zspan.first > 0 && fabs(zspan.first - zspan.second) < EPSILON) {
+			result.push_back(zspan.first);
+		}
+	}
+	return result;
+}
+
 }; // namespace Slic3r

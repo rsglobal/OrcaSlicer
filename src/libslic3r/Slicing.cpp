@@ -259,6 +259,64 @@ std::vector<double> layer_height_profile_adaptive(const SlicingParameters& slici
     double print_z = slicing_params.first_object_layer_height;
     // last facet visited by the as.next_layer_height() function, where the facets are sorted by their increasing Z span.
     size_t current_facet = 0;
+
+    auto list = as.horizontal_facet_list();
+    // Sort the list
+    std::sort(list.begin(), list.end());
+
+    auto gaps = std::vector<std::pair<float, float>>();
+    for (size_t i = 1; i < list.size(); i++) {
+        float pos = list[i - 1];
+        float dist = list[i] - list[i - 1];
+        // Round to 2 decimal places
+        pos = std::round(pos * 100) / 100;
+        dist = std::round(dist * 100) / 100;
+        if (dist <= slicing_params.max_layer_height && dist >= slicing_params.min_layer_height) {
+            std::cout << "Horizontal gap at " << pos << " with distance " << dist << std::endl;
+            gaps.push_back(std::make_pair(pos, dist));
+        }
+    }
+
+    // Add a zero gap at the beginning
+    gaps.insert(gaps.begin(), std::make_pair(0.0, 0.0));
+
+    // Add a zero gap at the end
+    gaps.push_back(std::make_pair(slicing_params.object_print_z_height(), 0.0));
+
+    // Extend gaps with one before and one after every existing gaps with size of regular layer height
+    auto new_gaps = std::vector<std::pair<float, float>>();
+    for (size_t i = 1; i < gaps.size() - 1; i++) {
+        float gap_to_prev_gap = gaps[i].first - (gaps[i - 1].first + gaps[i - 1].second);
+        float gap_to_next_gap = gaps[i + 1].first - (gaps[i].first + gaps[i].second);
+
+        // Round gap_to_prev_gap and gap_to_next_gap to 2 decimal places
+        gap_to_prev_gap = std::round(gap_to_prev_gap * 100) / 100;
+        gap_to_next_gap = std::round(gap_to_next_gap * 100) / 100;
+
+        std::cout << "Gap to prev gap: " << gap_to_prev_gap << std::endl;
+        std::cout << "Gap to next gap: " << gap_to_next_gap << std::endl;
+
+        if (gap_to_prev_gap >= 2 * slicing_params.layer_height + slicing_params.min_layer_height) {
+            new_gaps.push_back(std::make_pair(gaps[i].first - slicing_params.layer_height, slicing_params.layer_height));
+        }
+
+        new_gaps.push_back(gaps[i]);
+
+        if (gap_to_next_gap >= 2 * slicing_params.layer_height + slicing_params.min_layer_height) {
+            new_gaps.push_back(std::make_pair(gaps[i].first + gaps[i].second, slicing_params.layer_height));
+        }
+    }
+
+    gaps = new_gaps;
+
+    // print gaps
+    for (auto gap : gaps) {
+        std::cout << "Horizontal gap at " << gap.first << " with distance " << gap.second << std::endl;
+    }
+
+    int gap_index = 0;
+
+    bool force_normal = false;
     // loop until we have at least one layer and the max slice_z reaches the object height
     while (print_z + EPSILON < slicing_params.object_print_z_height()) {
         float height = slicing_params.max_layer_height;
@@ -266,32 +324,37 @@ std::vector<double> layer_height_profile_adaptive(const SlicingParameters& slici
         // determine next layer height
         float cusp_height = as.next_layer_height(float(print_z), quality_factor, current_facet);
 
-#if 0
-        // check for horizontal features and object size
-        if (this->config.match_horizontal_surfaces.value) {
-            coordf_t horizontal_dist = as.horizontal_facet_distance(print_z + height, min_layer_height);
-            if ((horizontal_dist < min_layer_height) && (horizontal_dist > 0)) {
-                #ifdef SLIC3R_DEBUG
-                std::cout << "Horizontal feature ahead, distance: " << horizontal_dist << std::endl;
-                #endif
-                // can we shrink the current layer a bit?
-                if (height-(min_layer_height - horizontal_dist) > min_layer_height) {
-                    // yes we can
-                    height -= (min_layer_height - horizontal_dist);
-                    #ifdef SLIC3R_DEBUG
-                    std::cout << "Shrink layer height to " << height << std::endl;
-                    #endif
-                } else {
-                    // no, current layer would become too thin
-                    height += horizontal_dist;
-                    #ifdef SLIC3R_DEBUG
-                    std::cout << "Widen layer height to " << height << std::endl;
-                    #endif
+        
+
+        height = std::min(cusp_height, height);
+
+        for (;;) {
+            if (gap_index < gaps.size()) {
+                float dist_to_gap = gaps[gap_index].first - print_z;
+                if (dist_to_gap < slicing_params.min_layer_height) {
+                    dist_to_gap = gaps[gap_index].first + gaps[gap_index].second - print_z;
+                    std::cout << "Distance to gap top used" << std::endl;
+                }
+
+                std::cout << "Distance to gap at " << gaps[gap_index].first << " is " << dist_to_gap << std::endl;
+
+                if (dist_to_gap < slicing_params.min_layer_height) {
+                    std::cout << "Skipping gap at " << gaps[gap_index].first << " with distance " << gaps[gap_index].second << std::endl;
+                    gap_index++;
+                    continue;
+                }
+
+                if (dist_to_gap >= slicing_params.min_layer_height && dist_to_gap <= slicing_params.max_layer_height) {
+                    std::cout << "Adjusting height to reach gap at " << gaps[gap_index].first << "to " << dist_to_gap << std::endl;
+                    height = dist_to_gap;
                 }
             }
+
+            break;
         }
-#endif
-        height = std::min(cusp_height, height);
+
+        // Round height to 0.01
+        height = std::round(height * 100) / 100;
 
         // apply z-gradation
         /*
@@ -314,10 +377,10 @@ std::vector<double> layer_height_profile_adaptive(const SlicingParameters& slici
         }
         */
         //BBS: avoid the layer height change to be too steep
-        if (layer_height_profile.back() < height && height - layer_height_profile.back() > LAYER_HEIGHT_CHANGE_STEP)
-            height = layer_height_profile.back() + LAYER_HEIGHT_CHANGE_STEP;
-        else if (layer_height_profile.back() > height && layer_height_profile.back() - height > LAYER_HEIGHT_CHANGE_STEP)
-            height = layer_height_profile.back() - LAYER_HEIGHT_CHANGE_STEP;
+        // if (layer_height_profile.back() < height && height - layer_height_profile.back() > LAYER_HEIGHT_CHANGE_STEP)
+        //     height = layer_height_profile.back() + LAYER_HEIGHT_CHANGE_STEP;
+        // else if (layer_height_profile.back() > height && layer_height_profile.back() - height > LAYER_HEIGHT_CHANGE_STEP)
+        //     height = layer_height_profile.back() - LAYER_HEIGHT_CHANGE_STEP;
 
         for (auto const& [range,options] : object.layer_config_ranges) {
             if ( print_z >= range.first && print_z <= range.second) {
@@ -329,6 +392,8 @@ std::vector<double> layer_height_profile_adaptive(const SlicingParameters& slici
         layer_height_profile.push_back(print_z);
         layer_height_profile.push_back(height);
         print_z += height;
+
+        std::cout << "Layer height: " << height << std::endl;
     }
 
     double z_gap = slicing_params.object_print_z_height() - *(layer_height_profile.end() - 2);
